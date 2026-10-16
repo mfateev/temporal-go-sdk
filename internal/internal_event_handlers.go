@@ -153,6 +153,7 @@ type (
 		signalHandler   func(name string, input *commonpb.Payloads, header *commonpb.Header) error // A signal handler to be invoked on a signal event
 		queryHandler    func(queryType string, queryArgs *commonpb.Payloads, header *commonpb.Header) (*commonpb.Payloads, error)
 		updateHandler   func(name string, id string, args *commonpb.Payloads, header *commonpb.Header, callbacks UpdateCallbacks)
+		resetHandler    func(WorkflowResetInfo)
 
 		logger                log.Logger
 		isReplay              bool // flag to indicate if workflow is in replay mode
@@ -556,6 +557,10 @@ func validateAndSerializeMemo(memoMap map[string]any, dc converter.DataConverter
 		return nil, errMemoNotSet
 	}
 	return GetWorkflowMemo(memoMap, dc, useUserDC)
+}
+
+func (wc *workflowEnvironmentImpl) RegisterResetHandler(handler func(WorkflowResetInfo)) {
+	wc.resetHandler = handler
 }
 
 func (wc *workflowEnvironmentImpl) RegisterCancelHandler(handler func()) {
@@ -1359,6 +1364,13 @@ func (weh *workflowExecutionEventHandlerImpl) ProcessEvent(
 		if attr.GetCause() == enumspb.WORKFLOW_TASK_FAILED_CAUSE_RESET_WORKFLOW {
 			weh.workflowInfo.currentRunID = attr.GetNewRunId()
 			reseedRandoms(weh.randoms, weh.workflowInfo.currentRunID)
+			if weh.resetHandler != nil {
+				weh.resetHandler(WorkflowResetInfo{
+					NewRunID:  attr.GetNewRunId(),
+					BaseRunID: attr.GetBaseRunId(),
+					EventID:   event.GetEventId(),
+				})
+			}
 		}
 	case enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
 		// No Operation

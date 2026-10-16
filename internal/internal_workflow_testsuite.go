@@ -243,6 +243,7 @@ type (
 		mutableSideEffect map[string]*commonpb.Payloads
 
 		workflowCancelHandler func()
+		workflowResetHandler  func(WorkflowResetInfo)
 		signalHandler         func(name string, input *commonpb.Payloads, header *commonpb.Header) error
 		queryHandler          func(string, *commonpb.Payloads, *commonpb.Header) (*commonpb.Payloads, error)
 		updateHandler         func(name string, id string, input *commonpb.Payloads, header *commonpb.Header, resp UpdateCallbacks)
@@ -2742,6 +2743,10 @@ func (env *testWorkflowEnvironmentImpl) RegisterNexusService(s *nexus.Service) {
 		env.pluginRegistryOptions.OnRegisterNexusService(s)
 	}
 	env.registry.RegisterNexusService(s)
+}
+
+func (env *testWorkflowEnvironmentImpl) RegisterResetHandler(handler func(WorkflowResetInfo)) {
+	env.workflowResetHandler = handler
 }
 
 func (env *testWorkflowEnvironmentImpl) RegisterCancelHandler(handler func()) {

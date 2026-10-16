@@ -21,6 +21,8 @@ type (
 	WorkflowDefinitionFactory = internal.WorkflowDefinitionFactory
 	// WorkflowDefinition is an asynchronous workflow definition
 	WorkflowDefinition = internal.WorkflowDefinition
+	// WorkflowResetInfo identifies a workflow reset history event.
+	WorkflowResetInfo = internal.WorkflowResetInfo
 	// WorkflowEnvironment exposes APIs to the WorkflowDefinition
 	WorkflowEnvironment = internal.WorkflowEnvironment
 	// ExecuteWorkflowParams parameters of the workflow invocation

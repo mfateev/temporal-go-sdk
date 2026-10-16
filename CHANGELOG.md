@@ -26,10 +26,10 @@ to docs, or any other relevant information.
 
 - Allow the canonical build runner to select its Go compiler with `TEMPORAL_GO_COMMAND`, including the POC `tgo` command.
 
-- Add `internalbindings.GetCurrentRunID` for deterministic task run identity,
-  including reset transitions, without advancing the SDK sequence.
+- Add `WorkflowEnvironment.RegisterResetHandler` and copied `WorkflowResetInfo`
+  metadata for reset notifications during live execution and history replay.
 
-- Fork integration bindings for previous-run failures, reset-aware child IDs,
+- Fork integration bindings for previous-run failures,
   memo encoding policy, and copied typed search-attribute updates. See
   `ISOLATE_INTEGRATION.md`; the fork binding contract version is 1.
 

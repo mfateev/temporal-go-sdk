@@ -112,6 +112,13 @@ type (
 		TypedSearchAttributes() SearchAttributes
 		Complete(result *commonpb.Payloads, err error)
 		RegisterCancelHandler(handler func())
+		// RegisterResetHandler replaces the reset notification handler; nil disables
+		// notifications. Register before WorkflowDefinition.Execute returns.
+		// The handler runs synchronously during history processing, after the SDK
+		// updates its reset identity and random streams, including during replay.
+		// It may update host state but must defer workflow code execution until
+		// OnWorkflowTaskStarted. Registration must not race with history processing.
+		RegisterResetHandler(handler func(WorkflowResetInfo))
 		RequestCancelChildWorkflow(namespace, workflowID string)
 		RequestCancelExternalWorkflow(namespace, workflowID, runID string, callback ResultHandler)
 		ExecuteChildWorkflow(params ExecuteWorkflowParams, callback ResultHandler, startedHandler func(r WorkflowExecution, e error))
@@ -165,6 +172,16 @@ type (
 		GenerateSequence() int64
 		// GetRandomStream returns a deterministic PRNG, memoized per name for the life of the workflow run.
 		GetRandomStream(name string) WorkflowRandomStream
+	}
+
+	// WorkflowResetInfo identifies a reset encountered while processing history.
+	// Values are copied to the handler and contain no borrowed mutable state.
+	//
+	// Exposed as: [go.temporal.io/sdk/internalbindings.WorkflowResetInfo]
+	WorkflowResetInfo struct {
+		NewRunID  string
+		BaseRunID string
+		EventID   int64
 	}
 
 	// WorkflowDefinitionFactory factory for creating WorkflowDefinition instances.

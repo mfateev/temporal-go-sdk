@@ -1,8 +1,6 @@
 package internal
 
 import (
-	"strconv"
-
 	"github.com/nexus-rpc/sdk-go/nexus"
 
 	failurepb "go.temporal.io/api/failure/v1"
@@ -11,22 +9,6 @@ import (
 // GetLastFailureForIntegration returns borrowed, read-only history metadata.
 func GetLastFailureForIntegration(env WorkflowEnvironment) *failurepb.Failure {
 	return env.WorkflowInfo().lastFailure
-}
-
-// GetCurrentRunIDForIntegration returns the history run identity at this task.
-// Reset changes it at the reset point, independently of OriginalRunID.
-func GetCurrentRunIDForIntegration(env WorkflowEnvironment) string {
-	return env.WorkflowInfo().currentRunID
-}
-
-// GenerateChildWorkflowIDForIntegration reserves the same ID used by
-// ExecuteChildWorkflow. Pass the returned ID explicitly when scheduling; the
-// current run seed can change during reset, unlike OriginalRunID.
-func GenerateChildWorkflowIDForIntegration(env WorkflowEnvironment) string {
-	if env.WorkflowInfo().currentRunID == "" {
-		panic("workflow integration: current run ID is unavailable; specify an explicit child WorkflowID")
-	}
-	return env.WorkflowInfo().currentRunID + "_" + strconv.FormatInt(env.GenerateSequence(), 10)
 }
 
 // UseMemoDataConverterForIntegration records/reads the SDK's memo encoding flag.
