@@ -373,15 +373,17 @@ type (
 	}
 )
 
+// A comparable scalar preserves sentinel equality without a shared heap object.
+type noDataError string
+
+func (e noDataError) Error() string { return string(e) }
+
+// ErrNoData is returned when extracting typed data when no data is available.
+//
+// Exposed as: [go.temporal.io/sdk/temporal.ErrNoData]
+const ErrNoData noDataError = "no data available"
+
 var (
-	// Should be "errorString".
-	goErrType = reflect.TypeOf(errors.New("")).Elem().Name()
-
-	// ErrNoData is returned when trying to extract strong typed data while there is no data available.
-	//
-	// Exposed as: [go.temporal.io/sdk/temporal.ErrNoData]
-	ErrNoData = errors.New("no data available")
-
 	// ErrTooManyArg is returned when trying to extract strong typed data with more arguments than available data.
 	ErrTooManyArg = errors.New("too many arguments")
 
@@ -1130,11 +1132,14 @@ func IsRetryable(err error, nonRetryableTypes []string) bool {
 }
 
 func getErrType(err error) string {
+	if _, ok := err.(noDataError); ok {
+		return ""
+	}
 	var t reflect.Type
 	for t = reflect.TypeOf(err); t.Kind() == reflect.Pointer; t = t.Elem() {
 	}
 
-	if t.Name() == goErrType {
+	if t.Name() == reflect.TypeOf(errors.New("")).Elem().Name() {
 		return ""
 	}
 

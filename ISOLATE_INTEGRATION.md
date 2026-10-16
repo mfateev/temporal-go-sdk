@@ -27,14 +27,16 @@ The additional `internalbindings` helpers are:
   Go struct layout. Its borrowed protobuf is read-only and must be copied.
 - `UseMemoDataConverter` preserves the recorded SDK memo encoding flag without
   exporting or duplicating its numeric value.
-- `GetSearchAttributeUpdates` copies typed values, retaining unset markers.
+- `GetSearchAttributeUpdates` returns copied key/value pairs sorted by name and
+  type, retaining unset markers and copying keyword lists. It uses an SDK-owned
+  key index instead of interface-keyed map traversal.
 
 `SetWorkerPluginRegistry` and `SetReplayerPluginRegistry` let a wrapper supply
 the registry passed to startup/replay plugins, including plugins inherited from
 clients. Install before worker use or the first replay; the wrapper delegates to
 the underlying host instance. Nil restores the default registry.
 
-`internalbindings.IntegrationVersion` is 1. Integrations validate this version.
+`internalbindings.IntegrationVersion` is 2. Integrations validate this version.
 Development uses a local SDK checkout synchronized with upstream main, carrying
 these proposed integration changes. Upstream `internalbindings` still makes no
 compatibility promise; these additions are supported by this fork only. They
@@ -46,5 +48,5 @@ behavior. Call sequence/flag operations only while processing a workflow task.
 The branch's `Isolate integration bindings` CI uses standard Go 1.26.7 for the
 canonical quality checks, focused binding tests and reset/typed-attribute
 integration tests with default and zero workflow cache. Custom-toolchain builds,
-ownership checks and saved-history replay run in the Go isolates repository's
+ownership checks and saved-history replay run in the SDK-owned
 native Linux/macOS arm64/amd64 CI.

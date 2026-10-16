@@ -1547,3 +1547,12 @@ func TestHandlerError_EncodeCommonAttributes_MultipleRoundTrips(t *testing.T) {
 	require.Equal(t, nexus.HandlerErrorType("user"), he4.Type)
 	require.Equal(t, nexus.HandlerErrorRetryBehaviorRetryable, he4.RetryBehavior)
 }
+
+func TestImmutableNoDataSentinel(t *testing.T) {
+	var sentinel error = ErrNoData
+	var copied error = noDataError("no data available")
+	require.Equal(t, sentinel, copied)
+	require.ErrorIs(t, fmt.Errorf("wrapped: %w", sentinel), ErrNoData)
+	require.Equal(t, "", getErrType(sentinel))
+	require.Equal(t, "no data available", sentinel.Error())
+}

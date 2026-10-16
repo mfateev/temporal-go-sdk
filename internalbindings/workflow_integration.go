@@ -7,7 +7,7 @@ import (
 
 // IntegrationVersion versions the additional bindings maintained by this SDK
 // fork. It does not promise stability for upstream internalbindings APIs.
-const IntegrationVersion = 1
+const IntegrationVersion = 2
 
 // GetLastFailure returns borrowed, read-only previous-run history metadata.
 // Integrations must copy/serialize it before exposing it to another owner.
@@ -21,9 +21,12 @@ func UseMemoDataConverter(env WorkflowEnvironment) bool {
 	return internal.UseMemoDataConverterForIntegration(env)
 }
 
-// GetSearchAttributeUpdates returns a private copy including nil deletion
+// SearchAttributeValue is a typed key/value pair copied for integration.
+type SearchAttributeValue = internal.SearchAttributeValue
+
+// GetSearchAttributeUpdates returns canonical name/type order, including nil deletion
 // markers. Keyword-list values are copied; keys are immutable SDK descriptors.
-func GetSearchAttributeUpdates(attributes internal.SearchAttributes) map[internal.SearchAttributeKey]any {
+func GetSearchAttributeUpdates(attributes internal.SearchAttributes) []SearchAttributeValue {
 	return internal.GetSearchAttributeUpdatesForIntegration(attributes)
 }
 

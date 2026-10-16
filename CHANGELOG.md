@@ -37,9 +37,17 @@ to docs, or any other relevant information.
 
 ### Changed
 
+- Track typed search-attribute keys alongside their values so collection copying
+  and integration traversal do not depend on interface-keyed map iteration.
+  Integration binding version 2 returns copied updates in name/type order.
+
 ### Deprecated
 
 ### :boom: Breaking Changes
+
+- Make `temporal.ErrNoData` an immutable comparable error constant. Equality and
+  `errors.Is` retain sentinel behavior; assigning a replacement to the exported
+  sentinel is no longer supported. Its default failure type remains unchanged.
 
 ### Fixed
 

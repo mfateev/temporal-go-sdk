@@ -17,15 +17,26 @@ func UseMemoDataConverterForIntegration(env WorkflowEnvironment) bool {
 	return env.TryUse(SDKFlagMemoUserDCEncode)
 }
 
-// GetSearchAttributeUpdatesForIntegration copies values including nil/unset
-// updates. GetUntypedValues intentionally omits those deletion markers.
-func GetSearchAttributeUpdatesForIntegration(attributes SearchAttributes) map[SearchAttributeKey]any {
-	values := make(map[SearchAttributeKey]any, len(attributes.untypedValue))
-	for key, value := range attributes.untypedValue {
+// SearchAttributeValue is one copied typed value, including nil deletion markers.
+//
+// Exposed as: [go.temporal.io/sdk/internalbindings.SearchAttributeValue]
+type SearchAttributeValue struct {
+	// Key identifies the attribute name and indexed value type.
+	Key SearchAttributeKey
+	// Value is copied; nil represents an unset update.
+	Value any
+}
+
+// GetSearchAttributeUpdatesForIntegration returns values in canonical name/type
+// order. No interface-keyed map iterator or application comparison is involved.
+func GetSearchAttributeUpdatesForIntegration(attributes SearchAttributes) []SearchAttributeValue {
+	values := make([]SearchAttributeValue, 0, len(attributes.untypedValue))
+	for _, key := range attributes.orderedKeys() {
+		value := attributes.untypedValue[key]
 		if list, ok := value.([]string); ok {
 			value = append([]string(nil), list...)
 		}
-		values[key] = value
+		values = append(values, SearchAttributeValue{Key: key, Value: value})
 	}
 	return values
 }

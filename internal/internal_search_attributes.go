@@ -2,8 +2,9 @@ package internal
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
@@ -16,6 +17,7 @@ type (
 	// SearchAttributes represents a collection of typed search attributes
 	SearchAttributes struct {
 		untypedValue map[SearchAttributeKey]any
+		order        *searchAttributeOrder
 	}
 
 	// SearchAttributeUpdate represents a change to SearchAttributes
@@ -73,6 +75,39 @@ type (
 	}
 )
 
+// Keep traversal independent of interface-keyed map iteration. Copies of
+// SearchAttributes share both the map and its key order, preserving updates
+// applied through a copied collection.
+type searchAttributeOrder struct{ keys []SearchAttributeKey }
+
+func (sa *SearchAttributes) set(key SearchAttributeKey, value any) {
+	_, exists := sa.untypedValue[key]
+	sa.untypedValue[key] = value
+	if !exists {
+		sa.order.keys = append(sa.order.keys, key)
+	}
+}
+
+func (sa SearchAttributes) orderedKeys() []SearchAttributeKey {
+	if sa.order == nil {
+		return nil
+	}
+	keys := slices.Clone(sa.order.keys)
+	slices.SortFunc(keys, func(a, b SearchAttributeKey) int {
+		if order := strings.Compare(a.GetName(), b.GetName()); order != 0 {
+			return order
+		}
+		if a.GetValueType() < b.GetValueType() {
+			return -1
+		}
+		if a.GetValueType() > b.GetValueType() {
+			return 1
+		}
+		return 0
+	})
+	return keys
+}
+
 // GetName of the search attribute.
 func (bk baseSearchAttributeKey) GetName() string {
 	return bk.name
@@ -101,14 +136,14 @@ func NewSearchAttributeKeyString(name string) SearchAttributeKeyString {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyString) ValueSet(value string) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyString) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -125,14 +160,14 @@ func NewSearchAttributeKeyKeyword(name string) SearchAttributeKeyKeyword {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyKeyword) ValueSet(value string) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyKeyword) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -149,14 +184,14 @@ func NewSearchAttributeKeyBool(name string) SearchAttributeKeyBool {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyBool) ValueSet(value bool) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyBool) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -173,14 +208,14 @@ func NewSearchAttributeKeyInt64(name string) SearchAttributeKeyInt64 {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyInt64) ValueSet(value int64) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyInt64) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -197,14 +232,14 @@ func NewSearchAttributeKeyFloat64(name string) SearchAttributeKeyFloat64 {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyFloat64) ValueSet(value float64) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyFloat64) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -221,14 +256,14 @@ func NewSearchAttributeKeyTime(name string) SearchAttributeKeyTime {
 // ValueSet creates an update to set the value of the attribute.
 func (k SearchAttributeKeyTime) ValueSet(value time.Time) SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = value
+		sa.set(k, value)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyTime) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
@@ -246,20 +281,21 @@ func NewSearchAttributeKeyKeywordList(name string) SearchAttributeKeyKeywordList
 func (k SearchAttributeKeyKeywordList) ValueSet(values []string) SearchAttributeUpdate {
 	listCopy := append([]string(nil), values...)
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = listCopy
+		sa.set(k, listCopy)
 	}
 }
 
 // ValueUnset creates an update to remove the attribute.
 func (k SearchAttributeKeyKeywordList) ValueUnset() SearchAttributeUpdate {
 	return func(sa *SearchAttributes) {
-		sa.untypedValue[k] = nil
+		sa.set(k, nil)
 	}
 }
 
 func NewSearchAttributes(attributes ...SearchAttributeUpdate) SearchAttributes {
 	sa := SearchAttributes{
 		untypedValue: make(map[SearchAttributeKey]any),
+		order:        &searchAttributeOrder{},
 	}
 	for _, attr := range attributes {
 		attr(&sa)
@@ -340,13 +376,23 @@ func (sa SearchAttributes) ContainsKey(key SearchAttributeKey) bool {
 
 // Size gets the size of the attribute collection.
 func (sa SearchAttributes) Size() int {
-	return len(sa.GetUntypedValues())
+	if sa.order == nil {
+		return 0
+	}
+	count := 0
+	for _, key := range sa.order.keys {
+		if sa.untypedValue[key] != nil {
+			count++
+		}
+	}
+	return count
 }
 
 // GetUntypedValues gets a copy of the collection with raw types.
 func (sa SearchAttributes) GetUntypedValues() map[SearchAttributeKey]any {
 	untypedValueCopy := make(map[SearchAttributeKey]any, len(sa.untypedValue))
-	for key, value := range sa.untypedValue {
+	for _, key := range sa.orderedKeys() {
+		value := sa.untypedValue[key]
 		// Filter out nil values
 		if value == nil {
 			continue
@@ -368,8 +414,16 @@ func (sa SearchAttributes) Copy() SearchAttributeUpdate {
 	return func(s *SearchAttributes) {
 		// GetUntypedValues returns a copy of the map without nil values
 		// so the copy won't delete any existing values
-		untypedValues := sa.GetUntypedValues()
-		maps.Copy(s.untypedValue, untypedValues)
+		for _, key := range sa.orderedKeys() {
+			value := sa.untypedValue[key]
+			if value == nil {
+				continue
+			}
+			if list, ok := value.([]string); ok {
+				value = append([]string(nil), list...)
+			}
+			s.set(key, value)
+		}
 	}
 }
 

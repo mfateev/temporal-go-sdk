@@ -145,10 +145,11 @@ type (
 	QueryRejectedError = internal.QueryRejectedError
 )
 
-var (
-	// ErrNoData is returned when trying to extract strong typed data while there is no data available.
-	ErrNoData = internal.ErrNoData
+// ErrNoData is returned when typed data is unavailable. It is an immutable
+// comparable error value; equality and errors.Is preserve sentinel identity.
+const ErrNoData = internal.ErrNoData
 
+var (
 	// ErrScheduleAlreadyRunning can be returned when a schedule ID is reused
 	ErrScheduleAlreadyRunning = internal.ErrScheduleAlreadyRunning
 

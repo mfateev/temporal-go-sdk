@@ -1929,9 +1929,7 @@ func UpsertTypedSearchAttributes(ctx Context, attributes ...SearchAttributeUpdat
 }
 
 func (wc *workflowEnvironmentInterceptor) UpsertTypedSearchAttributes(ctx Context, attributes ...SearchAttributeUpdate) error {
-	sa := SearchAttributes{
-		untypedValue: make(map[SearchAttributeKey]any),
-	}
+	sa := NewSearchAttributes()
 	for _, attribute := range attributes {
 		attribute(&sa)
 	}
