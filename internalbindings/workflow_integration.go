@@ -38,3 +38,26 @@ func UseMemoDataConverter(env WorkflowEnvironment) bool {
 func GetSearchAttributeUpdates(attributes internal.SearchAttributes) map[internal.SearchAttributeKey]any {
 	return internal.GetSearchAttributeUpdatesForIntegration(attributes)
 }
+
+// WorkerPluginRegistry is the registry supplied to worker startup plugins.
+type WorkerPluginRegistry = internal.WorkerPluginRegistry
+
+// WorkflowReplayPluginRegistry is the registry supplied to replay plugins.
+type WorkflowReplayPluginRegistry = internal.WorkflowReplayPluginRegistry
+
+// SetWorkerPluginRegistry overrides the registry supplied to all startup plugins,
+// including plugins inherited from the client. Install it before Start or Run;
+// it must not race with worker use. The registry must delegate to the underlying
+// worker, not itself. Passing nil restores the default registry. Returns false
+// for custom worker implementations, which are left unchanged.
+func SetWorkerPluginRegistry(worker any, registry WorkerPluginRegistry) bool {
+	return internal.SetWorkerPluginRegistryForIntegration(worker, registry)
+}
+
+// SetReplayerPluginRegistry overrides the registry supplied to all replay plugins.
+// Install it before the first replay; it must not race with replayer use. The
+// registry must delegate to the underlying replayer, not itself. Passing nil
+// restores the default registry. Returns false for custom implementations.
+func SetReplayerPluginRegistry(replayer any, registry WorkflowReplayPluginRegistry) bool {
+	return internal.SetReplayerPluginRegistryForIntegration(replayer, registry)
+}

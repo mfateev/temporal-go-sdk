@@ -3,6 +3,8 @@ package internal
 import (
 	"strconv"
 
+	"github.com/nexus-rpc/sdk-go/nexus"
+
 	failurepb "go.temporal.io/api/failure/v1"
 )
 
@@ -44,4 +46,41 @@ func GetSearchAttributeUpdatesForIntegration(attributes SearchAttributes) map[Se
 		values[key] = value
 	}
 	return values
+}
+
+// WorkerPluginRegistry is the registration interface exposed to startup plugins.
+//
+// Exposed as: [go.temporal.io/sdk/internalbindings.WorkerPluginRegistry]
+type WorkerPluginRegistry interface {
+	RegisterWorkflowWithOptions(any, RegisterWorkflowOptions)
+	RegisterDynamicWorkflow(any, DynamicRegisterWorkflowOptions)
+	RegisterActivityWithOptions(any, RegisterActivityOptions)
+	RegisterDynamicActivity(any, DynamicRegisterActivityOptions)
+	RegisterNexusService(*nexus.Service)
+}
+
+// WorkflowReplayPluginRegistry is the registration interface exposed to replay plugins.
+//
+// Exposed as: [go.temporal.io/sdk/internalbindings.WorkflowReplayPluginRegistry]
+type WorkflowReplayPluginRegistry interface {
+	RegisterWorkflowWithOptions(any, RegisterWorkflowOptions)
+	RegisterDynamicWorkflow(any, DynamicRegisterWorkflowOptions)
+}
+
+// SetWorkerPluginRegistryForIntegration installs a registry on a concrete SDK worker.
+func SetWorkerPluginRegistryForIntegration(worker any, registry WorkerPluginRegistry) bool {
+	w, ok := worker.(*AggregatedWorker)
+	if ok {
+		w.pluginRegistry = registry
+	}
+	return ok
+}
+
+// SetReplayerPluginRegistryForIntegration installs a registry on a concrete SDK replayer.
+func SetReplayerPluginRegistryForIntegration(replayer any, registry WorkflowReplayPluginRegistry) bool {
+	r, ok := replayer.(*WorkflowReplayer)
+	if ok {
+		r.pluginRegistry = registry
+	}
+	return ok
 }

@@ -1324,6 +1324,7 @@ type AggregatedWorker struct {
 	workerInstanceKey     string
 	plugins               []WorkerPlugin
 	pluginRegistryOptions *WorkerPluginConfigureWorkerRegistryOptions // Never nil
+	pluginRegistry        WorkerPluginRegistry
 
 	heartbeatMetrics             *heartbeatMetricsHandler
 	heartbeatCallback            func() *workerpb.WorkerHeartbeat
@@ -1840,6 +1841,7 @@ type WorkflowReplayer struct {
 	workflowReplayerInstanceKey string
 	plugins                     []WorkerPlugin
 	pluginRegistryOptions       *WorkerPluginConfigureWorkflowReplayerRegistryOptions
+	pluginRegistry              WorkflowReplayPluginRegistry
 }
 
 // WorkflowReplayerOptions are options for creating a workflow replayer.
@@ -2089,6 +2091,10 @@ func (aw *WorkflowReplayer) replayWorkflowHistory(
 			return plugin.ReplayWorkflow(ctx, options, next)
 		}
 	}
+	registry := aw.pluginRegistry
+	if registry == nil {
+		registry = aw
+	}
 	return replay(context.Background(), WorkerPluginReplayWorkflowOptions{
 		WorkflowReplayerInstanceKey: aw.workflowReplayerInstanceKey,
 		History:                     history,
@@ -2096,7 +2102,7 @@ func (aw *WorkflowReplayer) replayWorkflowHistory(
 		WorkflowServiceClient:       service,
 		Namespace:                   namespace,
 		OriginalExecution:           originalExecution,
-		WorkflowReplayRegistry:      aw,
+		WorkflowReplayRegistry:      registry,
 	})
 }
 
@@ -2727,9 +2733,13 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 				return plugin.StartWorker(ctx, options, next)
 			}
 		}
+		registry := aw.pluginRegistry
+		if registry == nil {
+			registry = aw
+		}
 		return start(context.Background(), WorkerPluginStartWorkerOptions{
 			WorkerInstanceKey: workerInstanceKey,
-			WorkerRegistry:    aw,
+			WorkerRegistry:    registry,
 		})
 	})
 	return aw
