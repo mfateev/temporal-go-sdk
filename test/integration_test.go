@@ -135,6 +135,8 @@ func (ts *IntegrationTestSuite) TearDownSuite() {
 
 func (ts *IntegrationTestSuite) SetupTest() {
 	ts.Assertions = require.New(ts.T())
+	// Restore configuration changed by tests that temporarily disable caching.
+	worker.SetStickyWorkflowCacheSize(ts.config.maxWorkflowCacheSize)
 	ts.metricsHandler = metrics.NewCapturingHandler()
 	var metricsHandler client.MetricsHandler = ts.metricsHandler
 	// Use Tally handler for Tally test
@@ -796,20 +798,77 @@ func (ts *IntegrationTestSuite) TestLongRunningActivityWithHB() {
 }
 
 func (ts *IntegrationTestSuite) TestLongRunningActivityWithHBAndGrpcRetries() {
+	const (
+		heartbeatOperation = "RecordActivityTaskHeartbeat"
+		heartbeatMethod    = "/temporal.api.workflowservice.v1.WorkflowService/" + heartbeatOperation
+		heartbeatCount     = 3
+		retryCount         = 2
+	)
+
+	// The completion interceptor must be installed at dial time, so replace the suite's client and worker
+	// to let the activity wait for heartbeat retries and metrics before returning and canceling its context.
+	ts.worker.Stop()
+	ts.workerStopped = true
+	// The first heartbeat is synchronous, so its result must be buffered.
+	heartbeatResults := make(chan error, 1)
+	c, err := ts.newDefaultClient(func(options *client.Options) {
+		options.MetricsHandler = ts.metricsHandler
+		options.TrafficController = ts.trafficController
+		options.ConnectionOptions.DialOptions = []grpc.DialOption{
+			grpc.WithUnaryInterceptor(func(
+				ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+				invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+			) error {
+				if method != heartbeatMethod {
+					return invoker(ctx, method, req, reply, cc, opts...)
+				}
+
+				// Notify the activity after retries and their metrics have finished.
+				err := invoker(ctx, method, req, reply, cc, opts...)
+				heartbeatResults <- err
+				return err
+			}),
+		}
+	})
+	ts.NoError(err)
+	defer c.Close()
+
+	w := worker.New(c, ts.taskQueueName, worker.Options{})
+	w.RegisterWorkflow(ts.workflows.LongRunningActivityWithHB)
+	w.RegisterActivityWithOptions(func(ctx context.Context, _, _ time.Duration) error {
+		ts.activities.append("longRunningHeartbeat")
+		// Send no further heartbeats while a batched RPC is outstanding.
+		for range heartbeatCount {
+			activity.RecordHeartbeat(ctx)
+			select {
+			case err := <-heartbeatResults:
+				if err != nil {
+					return err
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+
+		return nil
+	}, activity.RegisterOptions{Name: "LongRunningHeartbeat"})
+	ts.NoError(w.Start())
+	defer w.Stop()
+
 	var expected []string
 	// Fail every other HB attempt, otherwise it's too easy to exceed the HB timeout.
-	ts.trafficController.AddError("RecordActivityTaskHeartbeat", errors.New("call not allowed"), 1, 3)
-	err := ts.executeWorkflow("test-long-running-activity-with-hb", ts.workflows.LongRunningActivityWithHB, &expected)
+	ts.trafficController.AddError(heartbeatOperation, errors.New("call not allowed"), 1, 3)
+	err = ts.executeWorkflow("test-long-running-activity-with-hb", ts.workflows.LongRunningActivityWithHB, &expected)
 	ts.NoError(err)
 	ts.EqualValues(expected, ts.activities.invoked())
 	// we induce 2 failures, but they all should be retried
-	ts.assertReportedOperationCount("temporal_request_failure", "RecordActivityTaskHeartbeat", 0)
+	ts.assertReportedOperationCount("temporal_request_failure", heartbeatOperation, 0)
 	// expect 2 retry attempts
-	ts.assertReportedOperationCount("temporal_request_failure_attempt", "RecordActivityTaskHeartbeat", 2)
+	ts.assertReportedOperationCount("temporal_request_failure_attempt", heartbeatOperation, retryCount)
 	// save number of heartbeats sent to the server
-	totalHeartbeats := ts.getReportedOperationCount("temporal_request", "RecordActivityTaskHeartbeat")
+	totalHeartbeats := ts.getReportedOperationCount("temporal_request", heartbeatOperation)
 	// and make sure that number of reported attempts is 2 more, because of retries.
-	ts.assertReportedOperationCount("temporal_request_attempt", "RecordActivityTaskHeartbeat", int(totalHeartbeats+2))
+	ts.assertReportedOperationCount("temporal_request_attempt", heartbeatOperation, int(totalHeartbeats)+retryCount)
 }
 
 func (ts *IntegrationTestSuite) TestHeartbeatOnActivityFailure() {
@@ -889,6 +948,72 @@ func (ts *IntegrationTestSuite) TestContinueAsNew() {
 	err := ts.executeWorkflow("test-continueasnew", ts.workflows.ContinueAsNew, &result, 4, ts.taskQueueName)
 	ts.NoError(err)
 	ts.Equal(999, result)
+}
+
+func (ts *IntegrationTestSuite) TestWorkflowLocalVar() {
+	ctx, cancel := context.WithTimeout(context.Background(), ctxTimeout)
+	defer cancel()
+
+	first, err := ts.client.ExecuteWorkflow(
+		ctx,
+		ts.startWorkflowOptions("test-workflow-local-var-first"),
+		ts.workflows.WorkflowLocalVar,
+		"first",
+	)
+	ts.NoError(err)
+	second, err := ts.client.ExecuteWorkflow(
+		ctx,
+		ts.startWorkflowOptions("test-workflow-local-var-second"),
+		ts.workflows.WorkflowLocalVar,
+		"second",
+	)
+	ts.NoError(err)
+
+	query := func(run client.WorkflowRun) string {
+		value, err := ts.client.QueryWorkflow(ctx, run.GetID(), run.GetRunID(), workflowLocalVarQueryName)
+		ts.NoError(err)
+		var result string
+		ts.NoError(value.Get(&result))
+		return result
+	}
+	ts.Equal("first", query(first))
+	ts.Equal("second", query(second))
+
+	update, err := ts.client.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID:   first.GetID(),
+		RunID:        first.GetRunID(),
+		UpdateName:   workflowLocalVarUpdateName,
+		Args:         []any{"updated"},
+		WaitForStage: client.WorkflowUpdateStageCompleted,
+	})
+	ts.NoError(err)
+	var updateResult string
+	ts.NoError(update.Get(ctx, &updateResult))
+	ts.Equal("updated", updateResult)
+	ts.Equal("updated", query(first))
+	ts.Equal("second", query(second))
+
+	ts.NoError(ts.client.SignalWorkflow(ctx, first.GetID(), first.GetRunID(), workflowLocalVarFinishSignal, nil))
+	ts.NoError(ts.client.SignalWorkflow(ctx, second.GetID(), second.GetRunID(), workflowLocalVarFinishSignal, nil))
+	var firstResult string
+	var secondResult string
+	ts.NoError(first.Get(ctx, &firstResult))
+	ts.NoError(second.Get(ctx, &secondResult))
+	ts.Equal("updated", firstResult)
+	ts.Equal("second", secondResult)
+
+	var parentResult string
+	ts.NoError(ts.executeWorkflow("test-workflow-local-var-parent", ts.workflows.WorkflowLocalVarParent, &parentResult))
+	ts.Equal("parent", parentResult)
+
+	var continuedResult string
+	ts.NoError(ts.executeWorkflow(
+		"test-workflow-local-var-continue-as-new",
+		ts.workflows.WorkflowLocalVarContinueAsNew,
+		&continuedResult,
+		false,
+	))
+	ts.Empty(continuedResult)
 }
 
 func (ts *IntegrationTestSuite) TestContinueAsNewCarryOver() {
@@ -3642,9 +3767,8 @@ func (ts *IntegrationTestSuite) testOpenTelemetryTracing(withMessages bool, upda
 	ts.NoError(ts.client.SignalWorkflow(ctx, run.GetID(), run.GetRunID(), "finish-signal", nil))
 	ts.NoError(run.Get(ctx, nil))
 
-	// Finish span and collect
+	// Finish span
 	rootSpan.End()
-	spans := ts.openTelemetrySpanRecorder.Ended()
 
 	updateOpName := "UpdateWorkflow"
 	if updateWithStart {
@@ -3676,8 +3800,6 @@ func (ts *IntegrationTestSuite) testOpenTelemetryTracing(withMessages bool, upda
 	}
 
 	// Confirm expected
-	actual := interceptortest.Span("root-span")
-	ts.addOpenTelemetryChildren(rootSpan.SpanContext().SpanID(), actual, spans)
 	expected := span("root-span",
 		span("SignalWithStartWorkflow:SignalsQueriesAndUpdate",
 			span("HandleSignal:start-signal"),
@@ -3781,7 +3903,11 @@ func (ts *IntegrationTestSuite) testOpenTelemetryTracing(withMessages bool, upda
 			span("HandleSignal:finish-signal"),
 		),
 	)
-	ts.Equal(expected, actual)
+	ts.EventuallyWithT(func(c *assert.CollectT) {
+		actual := interceptortest.Span("root-span")
+		ts.addOpenTelemetryChildren(rootSpan.SpanContext().SpanID(), actual, ts.openTelemetrySpanRecorder.Ended())
+		assert.Equal(c, expected, actual)
+	}, time.Second, 10*time.Millisecond)
 }
 
 func (ts *IntegrationTestSuite) addOpenTelemetryChildren(
@@ -5529,6 +5655,9 @@ func (ts *IntegrationTestSuite) testWorkerFatalError(useWorkerRun bool) {
 	// Create a worker that uses that client
 	callbackErrCh := make(chan error, 1)
 	w := worker.New(c, "ignored-task-queue", worker.Options{OnFatalError: func(err error) { callbackErrCh <- err }})
+	// Fatal notification can arrive before SDK cleanup finishes. Join that
+	// cleanup before the client's deferred Close runs.
+	defer w.Stop()
 
 	// Do run-based or start-based worker
 	runErrCh := make(chan error, 1)
@@ -8883,6 +9012,86 @@ func (ts *IntegrationTestSuite) TestShutdownDuringActiveTimerActivityWorkflows()
 	}
 }
 
+func (ts *IntegrationTestSuite) TestStickyCacheSharedWorkerLifecycle() {
+	if os.Getenv("WORKFLOW_CACHE_SIZE") == "0" {
+		ts.T().Skip("sticky cache is disabled")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), ctxTimeout)
+	defer cancel()
+
+	run, err := ts.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+		ID:        "sticky-cache-shared-workers-" + uuid.NewString(),
+		TaskQueue: ts.taskQueueName,
+	}, "StickyCacheSharedWorkerLifecycle")
+	ts.NoError(err)
+	defer func() {
+		_ = ts.client.TerminateWorkflow(ctx, run.GetID(), run.GetRunID(), "test complete")
+	}()
+	ts.waitForHistoryEvent(
+		run.GetID(),
+		run.GetRunID(),
+		enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED,
+		10*time.Second,
+	)
+
+	queryCount := func(expected int) {
+		var lastErr error
+		var lastCount int
+		matched := assert.Eventually(ts.T(), func() bool {
+			value, queryErr := ts.client.QueryWorkflow(ctx, run.GetID(), run.GetRunID(), "sticky-cache-count")
+			if queryErr != nil {
+				lastErr = queryErr
+				return false
+			}
+			lastErr = value.Get(&lastCount)
+			return lastErr == nil && lastCount == expected
+		}, 10*time.Second, 20*time.Millisecond)
+		if !matched {
+			ts.FailNowf("workflow query did not reach expected value", "expected=%d actual=%d lastErr=%v", expected, lastCount, lastErr)
+		}
+	}
+	queryCount(0)
+
+	secondWorker := worker.New(ts.client, ts.taskQueueName, worker.Options{})
+	ts.registerWorkflowsAndActivities(secondWorker)
+	ts.NoError(secondWorker.Start())
+	secondWorkerStopped := false
+	defer func() {
+		if !secondWorkerStopped {
+			secondWorker.Stop()
+		}
+	}()
+
+	ts.worker.Stop()
+	ts.workerStopped = true
+	ts.NoError(ts.client.SignalWorkflow(
+		ctx,
+		run.GetID(),
+		run.GetRunID(),
+		"sticky-cache-increment",
+		1,
+	))
+	queryCount(1)
+
+	secondWorker.Stop()
+	secondWorkerStopped = true
+
+	thirdWorker := worker.New(ts.client, ts.taskQueueName, worker.Options{})
+	ts.registerWorkflowsAndActivities(thirdWorker)
+	ts.NoError(thirdWorker.Start())
+	defer thirdWorker.Stop()
+
+	ts.NoError(ts.client.SignalWorkflow(
+		ctx,
+		run.GetID(),
+		run.GetRunID(),
+		"sticky-cache-increment",
+		1,
+	))
+	queryCount(2)
+}
+
 func (ts *IntegrationTestSuite) TestLocalActivitySummary() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -9218,13 +9427,15 @@ func (ts *IntegrationTestSuite) TestUnhandledCommandAndMetrics() {
 
 	// We only expect a single workflow completed metric. Before this issue, this
 	// would have been reported multiple times.
-	var workflowCompletedCount int
-	for _, cnt := range ts.metricsHandler.Counters() {
-		if cnt.Name == "temporal_workflow_completed" && cnt.Tags["workflow_type"] == "unhandled-command" {
-			workflowCompletedCount += int(cnt.Value())
+	ts.Eventually(func() bool {
+		var workflowCompletedCount int
+		for _, cnt := range ts.metricsHandler.Counters() {
+			if cnt.Name == "temporal_workflow_completed" && cnt.Tags["workflow_type"] == "unhandled-command" {
+				workflowCompletedCount += int(cnt.Value())
+			}
 		}
-	}
-	ts.Equal(1, workflowCompletedCount)
+		return workflowCompletedCount == 1
+	}, 2*time.Second, 50*time.Millisecond, "workflow completion metric not recorded in time")
 }
 
 // Plugin sets client options, can fail dial
