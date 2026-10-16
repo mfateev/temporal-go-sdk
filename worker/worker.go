@@ -21,6 +21,15 @@ var (
 )
 
 type (
+	// WorkerConfiguration is the effective construction-time configuration.
+	// See WorkerConfigurationProvider.GetConfiguration for snapshot ownership.
+	WorkerConfiguration = internal.WorkerConfiguration
+
+	// WorkerConfigurationProvider is an optional capability implemented by the
+	// default SDK worker. It does not require implementing Worker. Wrappers must
+	// forward GetConfiguration explicitly when embedding only the Worker interface.
+	WorkerConfigurationProvider = internal.WorkerConfigurationProvider
+
 	// Worker hosts workflow and activity implementations.
 	// Use worker.New(...) to create an instance.
 	Worker interface {

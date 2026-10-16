@@ -186,3 +186,19 @@ func TestIsInternalFunctionCallGeneric(t *testing.T) {
 		t.Fatalf("isInternalFunctionCall() = %q, want NewLocalVar", value)
 	}
 }
+
+func TestIsValidDefinitionWithMatchUsesDeclaredName(t *testing.T) {
+	for _, declaration := range []struct{ line, group string }{
+		{"type WorkerConfiguration WorkerOptions", ""},
+		{"WorkerConfiguration WorkerOptions", "type"},
+		{"type WorkerConfiguration = WorkerOptions", ""},
+		{"WorkerConfiguration = WorkerOptions", "type"},
+	} {
+		if isValidDefinitionWithMatch(declaration.line, "WorkerOptions", declaration.group, false) {
+			t.Errorf("underlying type incorrectly matched as declaration: %s", declaration.line)
+		}
+		if !isValidDefinitionWithMatch(declaration.line, "WorkerConfiguration", declaration.group, false) {
+			t.Errorf("declared type did not match: %s", declaration.line)
+		}
+	}
+}

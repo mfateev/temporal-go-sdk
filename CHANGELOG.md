@@ -22,6 +22,8 @@ to docs, or any other relevant information.
 
 ### Added
 
+- Expose effective worker configuration through the optional `worker.WorkerConfigurationProvider` interface without changing `worker.Worker`.
+
 - Allow SDK integrations to supply worker and replayer plugin registries through `internalbindings`, including for plugins inherited from clients.
 
 - Allow the canonical build runner to select its Go compiler with `TEMPORAL_GO_COMMAND`, including the POC `tgo` command.

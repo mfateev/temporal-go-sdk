@@ -526,6 +526,25 @@ type (
 	}
 )
 
+// WorkerConfiguration is the construction-time worker configuration after plugin
+// configuration, defaulting, and validation. It has the fields of WorkerOptions.
+// Identity, Interceptors, and Plugins include values inherited from the client.
+// It does not describe runtime changes such as server-selected poller scaling.
+//
+// Exposed as: [go.temporal.io/sdk/worker.WorkerConfiguration]
+type WorkerConfiguration WorkerOptions
+
+// WorkerConfigurationProvider is an optional capability implemented by SDK workers.
+//
+// Exposed as: [go.temporal.io/sdk/worker.WorkerConfigurationProvider]
+type WorkerConfigurationProvider interface {
+	// GetConfiguration returns a snapshot available immediately after construction.
+	// Changing its fields, slices, or scalar pointers does not reconfigure the worker.
+	// Referenced components (contexts, plugins, interceptors, tuners, poller behaviors,
+	// and callbacks) remain shared and must not be mutated through this snapshot.
+	GetConfiguration() WorkerConfiguration
+}
+
 // WorkflowPanicPolicy is used for configuring how worker deals with workflow
 // code panicking which includes non backwards compatible changes to the workflow code without appropriate
 // versioning (see workflow.GetVersion).

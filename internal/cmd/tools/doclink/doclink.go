@@ -622,16 +622,14 @@ func isValidDefinitionWithMatch(line, private string, inGroup string, insideStru
 	if inGroup == "const" || inGroup == "var" {
 		return tokens[0] == private
 	} else if inGroup == "type" {
-		return len(tokens) > 1 && (tokens[0] == private || len(tokens) > 2 && tokens[2] == private)
+		return len(tokens) > 1 && tokens[0] == private
 	}
 
 	// Handle single-line struct, variable, or function definitions
 	if strings.HasPrefix(line, "var ") ||
 		strings.HasPrefix(line, "const ") ||
 		strings.HasPrefix(line, "type ") {
-		if slices.Contains(tokens, private) {
-			return true
-		}
+		return len(tokens) > 1 && tokens[1] == private
 	}
 	return false
 }

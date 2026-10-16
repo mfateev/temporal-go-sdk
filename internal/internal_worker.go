@@ -1351,6 +1351,7 @@ type AggregatedWorker struct {
 	fatalErrLock sync.Mutex
 	capabilities *workflowservice.GetSystemInfoResponse_Capabilities
 
+	configuration         WorkerConfiguration
 	workerInstanceKey     string
 	plugins               []WorkerPlugin
 	pluginRegistryOptions *WorkerPluginConfigureWorkerRegistryOptions // Never nil
@@ -1364,6 +1365,25 @@ type AggregatedWorker struct {
 	// pendingEnvironment is attached to every heartbeat (periodic and shutdown) until the server
 	// accepts one, at which point heartbeatSuccess clears it.
 	pendingEnvironment atomic.Pointer[workerpb.EnvironmentInfo]
+}
+
+// GetConfiguration implements WorkerConfigurationProvider.
+func (aw *AggregatedWorker) GetConfiguration() WorkerConfiguration {
+	return cloneWorkerConfiguration(aw.configuration)
+}
+
+func cloneWorkerConfiguration(configuration WorkerConfiguration) WorkerConfiguration {
+	if configuration.Interceptors != nil {
+		configuration.Interceptors = append([]WorkerInterceptor{}, configuration.Interceptors...)
+	}
+	if configuration.Plugins != nil {
+		configuration.Plugins = append([]WorkerPlugin{}, configuration.Plugins...)
+	}
+	if configuration.MaxEagerActivityReservationsPerWorkflowTask != nil {
+		value := *configuration.MaxEagerActivityReservationsPerWorkflowTask
+		configuration.MaxEagerActivityReservationsPerWorkflowTask = &value
+	}
+	return configuration
 }
 
 // RegisterWorkflow registers workflow implementation with the AggregatedWorker
@@ -2754,7 +2774,13 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 		}
 	}
 
+	configuration := WorkerConfiguration(options)
+	configuration.Identity = identity
+	configuration.Interceptors = registry.interceptors
+	configuration.Plugins = plugins
+
 	aw = &AggregatedWorker{
+		configuration:                cloneWorkerConfiguration(configuration),
 		client:                       client,
 		workflowWorker:               workflowWorker,
 		activityWorker:               activityWorker,
