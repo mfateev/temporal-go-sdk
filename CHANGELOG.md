@@ -33,7 +33,7 @@ to docs, or any other relevant information.
 
 - Fork integration bindings for previous-run failures,
   memo encoding policy, and copied typed search-attribute updates. See
-  `ISOLATE_INTEGRATION.md`; the fork binding contract version is 1.
+  `ISOLATE_INTEGRATION.md`; the current fork binding contract version is 2.
 
 ### Changed
 
