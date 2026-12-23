@@ -1,0 +1,1 @@
+**Experimental**: Added `RegisterDynamicNexusService` to workers and the Workflow test environment to handle starts and cancellations for unregistered Nexus services. Custom implementations of `worker.NexusServiceRegistry` must implement the new method.

@@ -12,7 +12,7 @@ import (
 
 // DynamicTemporalOperationOptions configures an unnamed Temporal-backed fallback.
 // Start receives input as converter.RawValue, with payload codecs already applied,
-// and the original operation name through nexus.ExtractHandlerInfo(ctx).
+// and the requested service and operation names through nexus.ExtractHandlerInfo(ctx).
 // Results use any because different operation names may return different types.
 // Handlers may run concurrently.
 //
@@ -25,8 +25,10 @@ type DynamicTemporalOperationOptions struct {
 	CancelActivityExecution func(context.Context, client.Client, CancelTemporalActivityExecutionOptions, nexus.CancelOperationOptions) error
 }
 
-// NewDynamicTemporalOperation creates a handler for Service.RegisterDynamic.
-// Named handlers take precedence. Unmatched starts and cancellations reach this handler.
+// NewDynamicTemporalOperation creates a handler for [nexus.Service.RegisterDynamic] or
+// [go.temporal.io/sdk/worker.NexusServiceRegistry.RegisterDynamicNexusService].
+// The former handles unknown operations on one service. The latter handles starts and
+// cancellations for any service without a named registration on the worker.
 //
 // NOTE: Experimental
 func NewDynamicTemporalOperation(opts DynamicTemporalOperationOptions) (nexus.OperationHandler[*nexus.LazyValue, any], error) {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/nexus-rpc/sdk-go/nexus"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporalnexus"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -29,6 +30,33 @@ func MyHandlerWorkflow(workflow.Context, MyInput) (MyOutput, error) {
 
 func MyHandlerWorkflowWithAlternativeInput(workflow.Context, MyWorkflowInput) (MyOutput, error) {
 	return MyOutput{}, nil
+}
+
+func ExampleNewDynamicTemporalOperation() {
+	c, err := client.Dial(client.Options{})
+	if err != nil {
+		panic(err)
+	}
+	defer c.Close()
+	w := worker.New(c, "catalog", worker.Options{})
+	handler, err := temporalnexus.NewDynamicTemporalOperation(temporalnexus.DynamicTemporalOperationOptions{
+		Start: func(ctx context.Context, _ temporalnexus.NexusClient, input converter.RawValue, _ temporalnexus.StartTemporalOperationOptions) (temporalnexus.TemporalOperationResult[any], error) {
+			// Resolve the requested service and operation at call time.
+			info := nexus.ExtractHandlerInfo(ctx)
+			if info.Operation != "echo" {
+				return temporalnexus.TemporalOperationResult[any]{}, nexus.NewHandlerErrorf(nexus.HandlerErrorTypeNotFound, "unknown operation %q on %q", info.Operation, info.Service)
+			}
+			var value string
+			if err := converter.GetDefaultDataConverter().FromPayload(input.Payload(), &value); err != nil {
+				return temporalnexus.TemporalOperationResult[any]{}, nexus.NewHandlerErrorf(nexus.HandlerErrorTypeBadRequest, "expected a string")
+			}
+			return temporalnexus.NewSyncResult[any](info.Service + ": " + value), nil
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	w.RegisterDynamicNexusService(handler)
 }
 
 func ExampleNewWorkflowRunOperation() {

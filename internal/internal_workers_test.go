@@ -9,6 +9,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/google/uuid"
+	"github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -752,8 +753,9 @@ func (s *WorkersTestSuite) TestWorkerMultipleStop() {
 // worker's Register* methods must tolerate the unset ones.
 type workerPluginRegistryCallbacksForTest struct {
 	WorkerPluginBase
-	activities       int
-	dynamicWorkflows []DynamicRegisterWorkflowOptions
+	activities          int
+	dynamicWorkflows    []DynamicRegisterWorkflowOptions
+	dynamicNexusService nexus.OperationHandler[*nexus.LazyValue, any]
 }
 
 func (*workerPluginRegistryCallbacksForTest) Name() string { return "worker-plugin-registry-callbacks" }
@@ -762,6 +764,9 @@ func (p *workerPluginRegistryCallbacksForTest) ConfigureWorker(_ context.Context
 	options.WorkerRegistryOptions.OnRegisterActivity = func(any, RegisterActivityOptions) { p.activities++ }
 	options.WorkerRegistryOptions.OnRegisterDynamicWorkflow = func(_ any, o DynamicRegisterWorkflowOptions) {
 		p.dynamicWorkflows = append(p.dynamicWorkflows, o)
+	}
+	options.WorkerRegistryOptions.OnRegisterDynamicNexusService = func(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+		p.dynamicNexusService = handler
 	}
 	return nil
 }
@@ -786,6 +791,10 @@ func (s *WorkersTestSuite) TestWorkerPluginRegistryCallbacks() {
 	worker.RegisterDynamicWorkflow(envPluginDynamicWorkflow, DynamicRegisterWorkflowOptions{LoadDynamicRuntimeOptions: loadOptions})
 	s.Len(plugin.dynamicWorkflows, 1)
 	s.NotNil(plugin.dynamicWorkflows[0].LoadDynamicRuntimeOptions)
+
+	handler := &nexus.UnimplementedOperation[*nexus.LazyValue, any]{}
+	worker.RegisterDynamicNexusService(handler)
+	s.Same(handler, plugin.dynamicNexusService)
 }
 
 func (s *WorkersTestSuite) TestWorkerTaskQueueLimitDisableEager() {

@@ -46,6 +46,10 @@ func (m *mockWorker) RegisterNexusService(s *nexus.Service) {
 	m.Called(s)
 }
 
+func (m *mockWorker) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	m.Called(handler)
+}
+
 func (m *mockWorker) Start() error {
 	args := m.Called()
 	return args.Error(0)
@@ -75,8 +79,10 @@ func TestConfigureWorkerContext_ReplayRegistrations(t *testing.T) {
 	ctx.RegisterActivityWithOptions(myActivity2, activity.RegisterOptions{Name: "custom-act"})
 	ctx.RegisterDynamicWorkflow(myWorkflow, workflow.DynamicRegisterOptions{})
 	ctx.RegisterDynamicActivity(myActivity, activity.DynamicRegisterOptions{})
+	handler := &nexus.UnimplementedOperation[*nexus.LazyValue, any]{}
+	ctx.RegisterDynamicNexusService(handler)
 
-	assert.Len(t, ctx.registrations, 6)
+	assert.Len(t, ctx.registrations, 7)
 
 	w := &mockWorker{}
 	w.On("RegisterWorkflow", mock.Anything).Once()
@@ -85,6 +91,7 @@ func TestConfigureWorkerContext_ReplayRegistrations(t *testing.T) {
 	w.On("RegisterActivityWithOptions", mock.Anything, activity.RegisterOptions{Name: "custom-act"}).Once()
 	w.On("RegisterDynamicWorkflow", mock.Anything, workflow.DynamicRegisterOptions{}).Once()
 	w.On("RegisterDynamicActivity", mock.Anything, activity.DynamicRegisterOptions{}).Once()
+	w.On("RegisterDynamicNexusService", handler).Once()
 
 	ctx.replayRegistrations(w)
 	w.AssertExpectations(t)

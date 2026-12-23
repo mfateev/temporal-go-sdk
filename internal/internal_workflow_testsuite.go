@@ -655,6 +655,10 @@ func (r testPluginRegistry) RegisterNexusService(s *nexus.Service) {
 	r.env.RegisterNexusService(s)
 }
 
+func (r testPluginRegistry) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	r.env.RegisterDynamicNexusService(handler)
+}
+
 // snapshotRegistry returns a function that puts the registry back to its
 // current contents.
 func (env *testWorkflowEnvironmentImpl) snapshotRegistry() func() {
@@ -662,6 +666,7 @@ func (env *testWorkflowEnvironmentImpl) snapshotRegistry() func() {
 	r.Lock()
 	defer r.Unlock()
 	nexusServices := maps.Clone(r.nexusServices)
+	dynamicNexusService := r.dynamicNexusService
 	workflowFuncMap := maps.Clone(r.workflowFuncMap)
 	workflowAliasMap := maps.Clone(r.workflowAliasMap)
 	workflowVersioningBehaviorMap := maps.Clone(r.workflowVersioningBehaviorMap)
@@ -672,6 +677,7 @@ func (env *testWorkflowEnvironmentImpl) snapshotRegistry() func() {
 		r.Lock()
 		defer r.Unlock()
 		r.nexusServices = nexusServices
+		r.dynamicNexusService = dynamicNexusService
 		r.workflowFuncMap = workflowFuncMap
 		r.workflowAliasMap = workflowAliasMap
 		r.workflowVersioningBehaviorMap = workflowVersioningBehaviorMap
@@ -2759,6 +2765,13 @@ func (env *testWorkflowEnvironmentImpl) RegisterNexusService(s *nexus.Service) {
 	env.registry.RegisterNexusService(s)
 }
 
+func (env *testWorkflowEnvironmentImpl) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	if env.pluginRegistryOptions.OnRegisterDynamicNexusService != nil {
+		env.pluginRegistryOptions.OnRegisterDynamicNexusService(handler)
+	}
+	env.registry.RegisterDynamicNexusService(handler)
+}
+
 func (env *testWorkflowEnvironmentImpl) GetCancellationReason() string {
 	return env.cancellationReason
 }
@@ -4106,21 +4119,15 @@ func newTestNexusHandler(
 	env *testWorkflowEnvironmentImpl,
 	opHandle *testNexusOperationHandle,
 ) (nexus.Handler, error) {
-	nexusServices := env.registry.getRegisteredNexusServices()
-	if len(nexusServices) == 0 {
-		panic(fmt.Errorf("no nexus services registered"))
-	}
-
-	reg := nexus.NewServiceRegistry()
-	for _, service := range nexusServices {
-		if err := reg.Register(service); err != nil {
-			return nil, fmt.Errorf("failed to register nexus service '%v': %w", service, err)
-		}
-	}
-	reg.Use(nexusMiddleware(env.registry.interceptors, nexusServices))
-	handler, err := reg.NewHandler()
+	handler, err := env.registry.newNexusHandler()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create nexus handler: %w", err)
+		return nil, err
+	}
+	if handler == nil {
+		if len(env.nexusOperationRefs) == 0 {
+			panic(fmt.Errorf("no nexus services registered"))
+		}
+		handler = nexus.UnimplementedHandler{}
 	}
 	return &testNexusHandler{
 		env:      env,
@@ -4136,30 +4143,25 @@ func (r *testNexusHandler) StartOperation(
 	input *nexus.LazyValue,
 	options nexus.StartOperationOptions,
 ) (nexus.HandlerStartOperationResult[any], error) {
-	s := r.env.registry.getNexusService(service)
-	if s == nil {
+	s, hasDynamic := r.env.registry.getNexusService(service)
+	refs := r.env.nexusOperationRefs[service]
+	if s == nil && !hasDynamic && len(refs) == 0 {
 		panic(fmt.Sprintf(
 			"nexus service %q is not registered with the TestWorkflowEnvironment",
 			service,
 		))
 	}
 
-	opRef := r.env.nexusOperationRefs[service][operation]
+	opRef := refs[operation]
 	if opRef == nil {
-		if s.Operation(operation) == nil {
+		if !hasDynamic && (s == nil || s.Operation(operation) == nil) {
 			panic(fmt.Sprintf(
 				"nexus service %q operation %q not registered and not mocked",
 				service,
 				operation,
 			))
 		}
-		// opRef == nil means the operation is not mocked.
-		// However, if s.Operation(operation) != nil, then we can assume that
-		// there is a handler that can handle this operation -- most likely a dynamic
-		// handler registered to the service.
-		//
-		// Since the dynamic handler consumes the entire input value, we do not need to
-		// decode the input, we should just passthrough the operation and input as-is.
+		// Dispatch unmocked operations through the worker's handler with the original lazy input.
 		dataConverter := cmp.Or(r.opHandle.params.dataConverter, r.env.dataConverter)
 		r.notifyStarted(service, operation, r.opHandle.params.input, dataConverter)
 		return r.handler.StartOperation(ctx, service, operation, input, options)

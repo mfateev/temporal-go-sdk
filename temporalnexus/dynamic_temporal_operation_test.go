@@ -75,6 +75,102 @@ func TestNexusDynamicWorkflowTestEnvironment(t *testing.T) {
 	}
 }
 
+func TestNexusDynamicServiceDispatch(t *testing.T) {
+	for _, tc := range []struct{ service, operation, want, wantNotFound string }{
+		{"fixed", "echo", "named", ""},
+		{"fixed", "missing", "", `operation "missing" not found`},
+		{"fixed", "reject", "", "rejected by named operation"},
+		{"tools", "echo", "service fallback", ""},
+		{"prices", "echo", "prices/echo:input", ""},
+		{"inventory", "echo", "inventory/echo:input", ""},
+		{"inventory", "missing", "", "rejected by worker fallback"},
+	} {
+		t.Run(tc.service+"/"+tc.operation, func(t *testing.T) {
+			suite := testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterDynamicNexusService(temporalnexus.MustNewDynamicTemporalOperation(temporalnexus.DynamicTemporalOperationOptions{
+				Start: func(ctx context.Context, _ temporalnexus.NexusClient, input converter.RawValue, _ temporalnexus.StartTemporalOperationOptions) (temporalnexus.TemporalOperationResult[any], error) {
+					info := nexus.ExtractHandlerInfo(ctx)
+					if info.Operation == "missing" {
+						return temporalnexus.TemporalOperationResult[any]{}, nexus.NewHandlerErrorf(nexus.HandlerErrorTypeNotFound, "rejected by worker fallback")
+					}
+					var value string
+					if err := converter.GetDefaultDataConverter().FromPayload(input.Payload(), &value); err != nil {
+						return temporalnexus.TemporalOperationResult[any]{}, err
+					}
+					return temporalnexus.NewSyncResult[any](info.Service + "/" + info.Operation + ":" + value), nil
+				},
+			}))
+			fixed := nexus.NewService("fixed")
+			fixed.MustRegister(nexus.NewSyncOperation("echo", func(context.Context, string, nexus.StartOperationOptions) (string, error) {
+				return "named", nil
+			}), nexus.NewSyncOperation("reject", func(context.Context, string, nexus.StartOperationOptions) (string, error) {
+				return "", nexus.NewHandlerErrorf(nexus.HandlerErrorTypeNotFound, "rejected by named operation")
+			}))
+			env.RegisterNexusService(fixed)
+			tools := nexus.NewService("tools")
+			require.NoError(t, tools.RegisterDynamic(nexus.NewSyncOperation("", func(context.Context, *nexus.LazyValue, nexus.StartOperationOptions) (any, error) {
+				return "service fallback", nil
+			})))
+			env.RegisterNexusService(tools)
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+				var result string
+				err := workflow.NewNexusClient("endpoint", tc.service).ExecuteOperation(ctx, tc.operation, "input", workflow.NexusOperationOptions{}).Get(ctx, &result)
+				return result, err
+			})
+			if tc.wantNotFound != "" {
+				var handlerErr *nexus.HandlerError
+				require.ErrorAs(t, env.GetWorkflowError(), &handlerErr)
+				require.Equal(t, nexus.HandlerErrorTypeNotFound, handlerErr.Type)
+				require.Equal(t, tc.wantNotFound, handlerErr.Message)
+				return
+			}
+			require.NoError(t, env.GetWorkflowError())
+			var result string
+			require.NoError(t, env.GetWorkflowResult(&result))
+			require.Equal(t, tc.want, result)
+		})
+	}
+}
+
+func TestNexusDynamicServiceMock(t *testing.T) {
+	for _, order := range []string{"mock first", "handler first"} {
+		t.Run(order, func(t *testing.T) {
+			suite := testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			handler := nexus.NewSyncOperation("", func(ctx context.Context, _ *nexus.LazyValue, _ nexus.StartOperationOptions) (any, error) {
+				info := nexus.ExtractHandlerInfo(ctx)
+				return info.Service + "/" + info.Operation, nil
+			})
+			if order == "handler first" {
+				env.RegisterDynamicNexusService(handler)
+			}
+			env.OnNexusOperation("tools", nexus.NewOperationReference[string, string]("echo"), "input", mock.Anything).
+				Return(&nexus.HandlerStartOperationResultSync[string]{Value: "mocked"}, nil).Once()
+			if order == "mock first" {
+				env.RegisterDynamicNexusService(handler)
+			}
+			env.ExecuteWorkflow(func(ctx workflow.Context) ([]string, error) {
+				var results []string
+				for _, call := range [][2]string{{"tools", "echo"}, {"tools", "other"}, {"more", "echo"}} {
+					var result string
+					if err := workflow.NewNexusClient("endpoint", call[0]).ExecuteOperation(ctx, call[1], "input", workflow.NexusOperationOptions{}).Get(ctx, &result); err != nil {
+						return nil, err
+					}
+					results = append(results, result)
+				}
+				return results, nil
+			})
+			require.NoError(t, env.GetWorkflowError())
+			var results []string
+			require.NoError(t, env.GetWorkflowResult(&results))
+			require.Equal(t, []string{"mocked", "tools/other", "more/echo"}, results)
+			env.AssertExpectations(t)
+		})
+	}
+}
+
 // TestNexusDynamicWorkflowTestEnvironmentMock checks that a Nexus operation handler
 // that's mocked in the test environment takes precedence over a dynamic handler.
 func TestNexusDynamicWorkflowTestEnvironmentMock(t *testing.T) {

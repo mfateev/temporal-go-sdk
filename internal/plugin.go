@@ -190,6 +190,8 @@ type WorkerPluginConfigureWorkerRegistryOptions struct {
 	OnRegisterDynamicActivity func(any, DynamicRegisterActivityOptions)
 	// Called when a Nexus service is registered. The first parameter will be the Nexus service.
 	OnRegisterNexusService func(*nexus.Service)
+	// Called when a worker-wide dynamic Nexus service handler is registered.
+	OnRegisterDynamicNexusService func(nexus.OperationHandler[*nexus.LazyValue, any])
 }
 
 // WorkerPluginStartWorkerOptions are options for StartWorker on a worker
@@ -211,6 +213,7 @@ type WorkerPluginStartWorkerOptions struct {
 		RegisterActivityWithOptions(any, RegisterActivityOptions)
 		RegisterDynamicActivity(any, DynamicRegisterActivityOptions)
 		RegisterNexusService(*nexus.Service)
+		RegisterDynamicNexusService(nexus.OperationHandler[*nexus.LazyValue, any])
 	}
 }
 
@@ -395,6 +398,7 @@ type SimplePluginRunContextBeforeOptions struct {
 		RegisterActivityWithOptions(any, RegisterActivityOptions)
 		RegisterDynamicActivity(any, DynamicRegisterActivityOptions)
 		RegisterNexusService(*nexus.Service)
+		RegisterDynamicNexusService(nexus.OperationHandler[*nexus.LazyValue, any])
 	}
 }
 
@@ -611,6 +615,10 @@ func (simplePluginWorkflowReplayerRegistry) RegisterDynamicActivity(any, Dynamic
 }
 
 func (simplePluginWorkflowReplayerRegistry) RegisterNexusService(*nexus.Service) {
+	// No-op
+}
+
+func (simplePluginWorkflowReplayerRegistry) RegisterDynamicNexusService(nexus.OperationHandler[*nexus.LazyValue, any]) {
 	// No-op
 }
 

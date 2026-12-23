@@ -83,6 +83,7 @@ func TestNexusInterceptorInput(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		register func(*testing.T, *nexus.Service)
+		fallback nexus.OperationHandler[*nexus.LazyValue, any]
 		// modify checks and may replace the input the interceptor sees. It returns the expected result.
 		modify  func(*testing.T, *NexusStartOperationInput) string
 		wantErr string
@@ -106,6 +107,16 @@ func TestNexusInterceptorInput(t *testing.T) {
 				input.Input = "intercepted"
 				return "intercepted"
 			},
+		},
+		{
+			name:     "temporal dynamic service",
+			fallback: &TemporalDynamicNexusOperation{nexus.NewSyncOperation("", lazyRawEcho)},
+			modify:   replaceRaw,
+		},
+		{
+			name:     "plain dynamic service",
+			fallback: nexus.NewSyncOperation("", lazyTypedEcho),
+			modify:   observeLazy,
 		},
 		{
 			name: "temporal dynamic",
@@ -146,16 +157,20 @@ func TestNexusInterceptorInput(t *testing.T) {
 			require.NoError(t, err)
 			codec := &nexusDecodeOnlyCodec{PayloadCodec: zlib}
 
-			service := nexus.NewService("tools")
-			tc.register(t, service)
 			var want string
 			interceptor := &nexusInputInterceptor{modify: func(input *NexusStartOperationInput) {
 				want = tc.modify(t, input)
 			}}
-			registry := nexus.NewServiceRegistry()
-			registry.MustRegister(service)
-			registry.Use(nexusMiddleware([]WorkerInterceptor{interceptor}, []*nexus.Service{service}))
-			handler, err := registry.NewHandler()
+			registry := newRegistry()
+			registry.interceptors = []WorkerInterceptor{interceptor}
+			if tc.register != nil {
+				service := nexus.NewService("tools")
+				tc.register(t, service)
+				registry.RegisterNexusService(service)
+			} else {
+				registry.RegisterDynamicNexusService(tc.fallback)
+			}
+			handler, err := registry.newNexusHandler()
 			require.NoError(t, err)
 
 			ctx := nexus.WithHandlerContext(t.Context(), nexus.HandlerInfo{Service: "tools", Operation: "echo"})

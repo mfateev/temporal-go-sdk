@@ -98,6 +98,12 @@ func (c *Options) RegisterNexusService(s *nexus.Service) {
 	c.registrations = append(c.registrations, func(r worker.Registry) { r.RegisterNexusService(s) })
 }
 
+// RegisterDynamicNexusService registers the fallback for unregistered Nexus services.
+// See [worker.NexusServiceRegistry.RegisterDynamicNexusService] for details.
+func (c *Options) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	c.registrations = append(c.registrations, func(r worker.Registry) { r.RegisterDynamicNexusService(handler) })
+}
+
 // OnShutdown registers a function to be called at the end of each Lambda invocation, after the
 // worker has stopped. Shutdown functions run in registration order and receive a background context
 // with no deadline — Lambda hard-kills the process at the invocation deadline regardless. Use this

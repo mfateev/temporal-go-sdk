@@ -358,6 +358,14 @@ func (e *TestWorkflowEnvironment) RegisterNexusService(s *nexus.Service) {
 	e.impl.RegisterNexusService(s)
 }
 
+// RegisterDynamicNexusService registers the fallback for unregistered Nexus services.
+// See [go.temporal.io/sdk/worker.NexusServiceRegistry.RegisterDynamicNexusService].
+//
+// NOTE: Experimental
+func (e *TestWorkflowEnvironment) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	e.impl.RegisterDynamicNexusService(handler)
+}
+
 // SetStartTime sets the start time of the workflow. This is optional, default start time will be the wall clock time when
 // workflow starts. Start time is the workflow.Now(ctx) time at the beginning of the workflow.
 func (e *TestWorkflowEnvironment) SetStartTime(startTime time.Time) {
@@ -669,7 +677,7 @@ func (e *TestWorkflowEnvironment) OnUpsertMemo(attributes any) *MockCallWrapper 
 // Parameter service must be Nexus service (*nexus.Service) or service name (string).
 // Parameter operation must be Nexus operation (nexus.RegisterableOperation), Nexus operation
 // reference (nexus.OperationReference), or operation name (string).
-// To mock a name served by the service's dynamic operation handler, pass a nexus.OperationReference.
+// To mock a name served by a dynamic service or operation handler, pass a nexus.OperationReference.
 // The mock then replaces the dynamic handler for that name.
 // You must call Return() with appropriate parameters on the returned *MockCallWrapper instance.
 // The first parameter of Return() is the result of type nexus.HandlerStartOperationResult[T], ie.,
@@ -716,18 +724,19 @@ func (e *TestWorkflowEnvironment) OnNexusOperation(
 	options any,
 ) *MockCallWrapper {
 	var s *nexus.Service
+	var serviceName string
 	switch stp := service.(type) {
 	case *nexus.Service:
 		s = stp
-		if e.impl.registry.getNexusService(s.Name) == nil {
+		serviceName = s.Name
+		if named, _ := e.impl.registry.getNexusService(s.Name); named == nil {
 			e.impl.registry.RegisterNexusService(s)
 		}
 	case string:
-		s = e.impl.registry.getNexusService(stp)
-		if s == nil {
-			s = nexus.NewService(stp)
-			e.impl.registry.RegisterNexusService(s)
-		}
+		// A mock for one operation must not register a service that shadows the
+		// dynamic handler for other operations, regardless of registration order.
+		serviceName = stp
+		s, _ = e.impl.registry.getNexusService(stp)
 	default:
 		panic("service must be *nexus.Service or string")
 	}
@@ -739,21 +748,24 @@ func (e *TestWorkflowEnvironment) OnNexusOperation(
 		// All nexus.RegisterableOperation embeds nexus.UnimplementedOperation which
 		// implements nexus.OperationReference.
 		opRef = otp
-		if s.Operation(opRef.Name()) == nil {
+		if s != nil && s.Operation(opRef.Name()) == nil {
 			if err := s.Register(newTestNexusOperation(opRef)); err != nil {
 				panic(fmt.Sprintf("cannot register operation %q: %v", opRef.Name(), err.Error()))
 			}
 		}
 	case string:
-		if op := s.Operation(otp); op != nil {
-			opRef = op.(testNexusOperationReference)
+		if s != nil {
+			opRef, _ = s.Operation(otp).(testNexusOperationReference)
 		} else {
-			panic(fmt.Sprintf("operation %q not registered in service %q", otp, s.Name))
+			opRef = e.impl.nexusOperationRefs[serviceName][otp]
+		}
+		if opRef == nil {
+			panic(fmt.Sprintf("operation %q not registered in service %q", otp, serviceName))
 		}
 	default:
 		panic("operation must be nexus.RegisterableOperation, nexus.OperationReference, or string")
 	}
-	e.impl.registerNexusOperationReference(s.Name, opRef)
+	e.impl.registerNexusOperationReference(serviceName, opRef)
 
 	if input != mock.Anything {
 		if opRef.InputType() != reflect.TypeOf(input) {
@@ -775,7 +787,7 @@ func (e *TestWorkflowEnvironment) OnNexusOperation(
 		}
 	}
 
-	call := e.nexusMock.On(s.Name, opRef.Name(), input, options)
+	call := e.nexusMock.On(serviceName, opRef.Name(), input, options)
 	return e.wrapNexusOperationCall(call)
 }
 

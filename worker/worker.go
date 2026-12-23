@@ -149,9 +149,20 @@ type (
 	// NexusServiceRegistry exposes Nexus Service registration functions.
 	NexusServiceRegistry interface {
 		// RegisterNexusService registers a service with a worker. Panics if a service with the same name has
-		// already been registered on this worker or if the worker has already been started. A worker will only
-		// poll for Nexus tasks if any services are registered on it.
+		// already been registered on this worker or if the worker has already been started.
 		RegisterNexusService(*nexus.Service)
+
+		// RegisterDynamicNexusService handles starts and cancellations for unregistered Nexus services.
+		// A registered service handles all requests for its name, even when the operation is unknown.
+		// Use [nexus.ExtractHandlerInfo] to get the requested service and operation names.
+		// The handler can run concurrently. Use [go.temporal.io/sdk/temporalnexus.NewDynamicTemporalOperation]
+		// for a Temporal-backed handler.
+		//
+		// A worker polls for Nexus tasks if it has a named service or a dynamic service handler.
+		// Registration panics if the handler is nil, one is already registered, or the worker has started.
+		//
+		// NOTE: Experimental
+		RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any])
 	}
 
 	// WorkflowReplayer supports replaying a workflow from its event history.

@@ -64,6 +64,7 @@ func (p *envPluginForTest) StartWorker(
 		options.WorkerRegistry.RegisterDynamicWorkflow(envPluginDynamicWorkflow, DynamicRegisterWorkflowOptions{})
 		options.WorkerRegistry.RegisterDynamicActivity(envPluginDynamicActivity, DynamicRegisterActivityOptions{})
 		options.WorkerRegistry.RegisterNexusService(nexus.NewService("env-plugin-service"))
+		options.WorkerRegistry.RegisterDynamicNexusService(&nexus.UnimplementedOperation[*nexus.LazyValue, any]{})
 	}
 	if p.registerRunScoped {
 		// Handlers that capture state of this particular start.
@@ -237,10 +238,11 @@ func TestWorkflowEnvPluginStopsOnExecutionPanic(t *testing.T) {
 // envPluginRegistryCallbacks records every registry callback a plugin can set.
 type envPluginRegistryCallbacks struct {
 	WorkerPluginBase
-	activities        []RegisterActivityOptions
-	dynamicActivities int
-	dynamicWorkflows  []DynamicRegisterWorkflowOptions
-	nexusServices     []string
+	activities          []RegisterActivityOptions
+	dynamicActivities   int
+	dynamicWorkflows    []DynamicRegisterWorkflowOptions
+	nexusServices       []string
+	dynamicNexusService nexus.OperationHandler[*nexus.LazyValue, any]
 }
 
 func (*envPluginRegistryCallbacks) Name() string { return "env-plugin-registry-callbacks" }
@@ -257,6 +259,9 @@ func (p *envPluginRegistryCallbacks) ConfigureWorker(_ context.Context, options 
 	}
 	options.WorkerRegistryOptions.OnRegisterNexusService = func(s *nexus.Service) {
 		p.nexusServices = append(p.nexusServices, s.Name)
+	}
+	options.WorkerRegistryOptions.OnRegisterDynamicNexusService = func(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+		p.dynamicNexusService = handler
 	}
 	return nil
 }
@@ -282,6 +287,8 @@ func TestWorkflowEnvPluginRegistryCallbacks(t *testing.T) {
 	}
 	env.RegisterDynamicWorkflow(envPluginDynamicWorkflow, DynamicRegisterWorkflowOptions{LoadDynamicRuntimeOptions: loadOptions})
 	env.RegisterNexusService(nexus.NewService("env-plugin-service"))
+	handler := &nexus.UnimplementedOperation[*nexus.LazyValue, any]{}
+	env.RegisterDynamicNexusService(handler)
 
 	// Callbacks see the caller's options, not the relaxed duplicate check.
 	require.Equal(t, []RegisterActivityOptions{{}, {Name: "Named"}}, plugin.activities)
@@ -289,6 +296,7 @@ func TestWorkflowEnvPluginRegistryCallbacks(t *testing.T) {
 	require.Len(t, plugin.dynamicWorkflows, 1)
 	require.NotNil(t, plugin.dynamicWorkflows[0].LoadDynamicRuntimeOptions)
 	require.Equal(t, []string{"env-plugin-service"}, plugin.nexusServices)
+	require.Same(t, handler, plugin.dynamicNexusService)
 }
 
 func TestActivityEnvPluginStopsOnPendingResult(t *testing.T) {
@@ -358,7 +366,9 @@ func TestActivityEnvPluginRepeatedRegistrations(t *testing.T) {
 	workflowName, _ := getFunctionName(envPluginWorkflow)
 	_, ok = registry.getWorkflowFn(workflowName)
 	require.False(t, ok)
-	require.Nil(t, registry.getNexusService("env-plugin-service"))
+	service, hasDynamic := registry.getNexusService("env-plugin-service")
+	require.Nil(t, service)
+	require.False(t, hasDynamic)
 	_, ok = registry.GetActivity("UserActivity")
 	require.True(t, ok)
 }

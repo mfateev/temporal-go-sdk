@@ -768,6 +768,7 @@ func (aw *activityWorker) initializeTaskPollers(behavior PollerBehavior) {
 type registry struct {
 	sync.Mutex
 	nexusServices                 map[string]*nexus.Service
+	dynamicNexusService           nexus.OperationHandler[*nexus.LazyValue, any]
 	workflowFuncMap               map[string]any
 	workflowAliasMap              map[string]string
 	workflowVersioningBehaviorMap map[string]VersioningBehavior
@@ -998,6 +999,18 @@ func (r *registry) RegisterNexusService(service *nexus.Service) {
 	r.nexusServices[service.Name] = service
 }
 
+func (r *registry) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	if util.IsInterfaceNil(handler) {
+		panic("dynamic Nexus service handler must not be nil")
+	}
+	r.Lock()
+	defer r.Unlock()
+	if r.dynamicNexusService != nil {
+		panic("dynamic Nexus service handler already registered")
+	}
+	r.dynamicNexusService = handler
+}
+
 func (r *registry) getWorkflowAlias(fnName string) (string, bool) {
 	r.Lock()
 	defer r.Unlock()
@@ -1136,20 +1149,10 @@ func (r *registry) getWorkflowVersioningBehavior(wt WorkflowType) (VersioningBeh
 	return VersioningBehaviorUnspecified, false
 }
 
-func (r *registry) getNexusService(service string) *nexus.Service {
+func (r *registry) getNexusService(service string) (named *nexus.Service, hasDynamic bool) {
 	r.Lock()
 	defer r.Unlock()
-	return r.nexusServices[service]
-}
-
-func (r *registry) getRegisteredNexusServices() []*nexus.Service {
-	r.Lock()
-	defer r.Unlock()
-	result := make([]*nexus.Service, 0, len(r.nexusServices))
-	for _, s := range r.nexusServices {
-		result = append(result, s)
-	}
-	return result
+	return r.nexusServices[service], r.dynamicNexusService != nil
 }
 
 // Validate function parameters.
@@ -1488,6 +1491,16 @@ func (aw *AggregatedWorker) RegisterNexusService(service *nexus.Service) {
 	aw.registry.RegisterNexusService(service)
 }
 
+func (aw *AggregatedWorker) RegisterDynamicNexusService(handler nexus.OperationHandler[*nexus.LazyValue, any]) {
+	if aw.started.Load() {
+		panic(errors.New("cannot register Nexus services after worker start"))
+	}
+	if aw.pluginRegistryOptions.OnRegisterDynamicNexusService != nil {
+		aw.pluginRegistryOptions.OnRegisterDynamicNexusService(handler)
+	}
+	aw.registry.RegisterDynamicNexusService(handler)
+}
+
 // Start the worker in a non-blocking fashion.
 // The actual work is done in the memoized "start" function to ensure duplicate calls are returned a consistent error.
 func (aw *AggregatedWorker) Start() error {
@@ -1623,19 +1636,11 @@ func (aw *AggregatedWorker) start() error {
 			return err
 		}
 	}
-	nexusServices := aw.registry.getRegisteredNexusServices()
-	if len(nexusServices) > 0 {
-		reg := nexus.NewServiceRegistry()
-		for _, service := range nexusServices {
-			if err := reg.Register(service); err != nil {
-				return fmt.Errorf("failed to create a nexus worker: %w", err)
-			}
-		}
-		reg.Use(nexusMiddleware(aw.registry.interceptors, nexusServices))
-		handler, err := reg.NewHandler()
-		if err != nil {
-			return fmt.Errorf("failed to create a nexus worker: %w", err)
-		}
+	handler, err := aw.registry.newNexusHandler()
+	if err != nil {
+		return fmt.Errorf("failed to create a nexus worker: %w", err)
+	}
+	if handler != nil {
 		aw.nexusWorker, err = newNexusWorker(nexusWorkerOptions{
 			executionParameters: aw.executionParams,
 			client:              aw.client,

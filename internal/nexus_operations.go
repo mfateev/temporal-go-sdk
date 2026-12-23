@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strconv"
 	"sync"
@@ -343,13 +344,89 @@ func ContextWithNexusOperationContext(ctx context.Context, nctx *NexusOperationC
 	return context.WithValue(ctx, nexusOperationContextKey, nctx)
 }
 
-// nexusMiddleware constructs an adapter from Temporal WorkerInterceptors to a Nexus MiddlewareFunc.
-// services are the services in the registry that uses the middleware.
-func nexusMiddleware(interceptors []WorkerInterceptor, services []*nexus.Service) nexus.MiddlewareFunc {
-	servicesByName := make(map[string]*nexus.Service, len(services))
-	for _, service := range services {
-		servicesByName[service.Name] = service
+// newNexusHandler takes a snapshot of the registrations for a worker or test environment.
+// A nil handler means the worker has no Nexus tasks to poll for.
+func (r *registry) newNexusHandler() (nexus.Handler, error) {
+	r.Lock()
+	defer r.Unlock()
+	if len(r.nexusServices) == 0 && r.dynamicNexusService == nil {
+		return nil, nil
 	}
+	services := maps.Clone(r.nexusServices)
+	middleware := nexusMiddleware(r.interceptors, services)
+	var named nexus.Handler
+	if len(services) > 0 {
+		reg := nexus.NewServiceRegistry()
+		for _, service := range services {
+			if err := reg.Register(service); err != nil {
+				return nil, err
+			}
+		}
+		reg.Use(middleware)
+		var err error
+		named, err = reg.NewHandler()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if r.dynamicNexusService == nil {
+		return named, nil
+	}
+	return &nexusHandlerWithFallback{
+		named:      named,
+		services:   services,
+		middleware: middleware,
+		fallback:   dynamicNexusOperationAdapter{r.dynamicNexusService},
+	}, nil
+}
+
+// Select by service name before invoking either handler. A not-found error from a
+// named service is final, even when the service has no handler for that operation.
+type nexusHandlerWithFallback struct {
+	nexus.UnimplementedHandler
+	named      nexus.Handler
+	services   map[string]*nexus.Service
+	middleware nexus.MiddlewareFunc
+	fallback   dynamicNexusOperationAdapter
+}
+
+func (h *nexusHandlerWithFallback) StartOperation(ctx context.Context, service, operation string, input *nexus.LazyValue, options nexus.StartOperationOptions) (nexus.HandlerStartOperationResult[any], error) {
+	if h.services[service] != nil {
+		return h.named.StartOperation(ctx, service, operation, input, options)
+	}
+	handler, err := h.middleware(ctx, h.fallback)
+	if err != nil {
+		return nil, err
+	}
+	return handler.Start(ctx, input, options)
+}
+
+func (h *nexusHandlerWithFallback) CancelOperation(ctx context.Context, service, operation, token string, options nexus.CancelOperationOptions) error {
+	if h.services[service] != nil {
+		return h.named.CancelOperation(ctx, service, operation, token, options)
+	}
+	handler, err := h.middleware(ctx, h.fallback)
+	if err != nil {
+		return err
+	}
+	return handler.Cancel(ctx, token, options)
+}
+
+// Nexus middleware accepts any input. Dynamic handlers always receive a lazy value.
+type dynamicNexusOperationAdapter struct {
+	nexus.OperationHandler[*nexus.LazyValue, any]
+}
+
+func (a dynamicNexusOperationAdapter) Start(ctx context.Context, input any, options nexus.StartOperationOptions) (nexus.HandlerStartOperationResult[any], error) {
+	lazy, ok := input.(*nexus.LazyValue)
+	if !ok {
+		return nil, fmt.Errorf("dynamic Nexus service input must be *nexus.LazyValue after inbound interceptors, got %T", input)
+	}
+	return a.OperationHandler.Start(ctx, lazy, options)
+}
+
+// nexusMiddleware constructs an adapter from Temporal WorkerInterceptors to a Nexus MiddlewareFunc.
+func nexusMiddleware(interceptors []WorkerInterceptor, services map[string]*nexus.Service) nexus.MiddlewareFunc {
 	return func(ctx context.Context, next nexus.OperationHandler[any, any]) (nexus.OperationHandler[any, any], error) {
 		root := &nexusInterceptorToMiddlewareAdapter{handler: next}
 		var in NexusOperationInboundInterceptor = root
@@ -364,7 +441,7 @@ func nexusMiddleware(interceptors []WorkerInterceptor, services []*nexus.Service
 			inboundInterceptor:  in,
 			outboundInterceptor: root.outboundInterceptor,
 			root:                root,
-			services:            servicesByName,
+			services:            services,
 		}, nil
 	}
 }
@@ -405,7 +482,7 @@ type nexusMiddlewareToInterceptorAdapter struct {
 func (h *nexusMiddlewareToInterceptorAdapter) Start(ctx context.Context, input any, options nexus.StartOperationOptions) (nexus.HandlerStartOperationResult[any], error) {
 	ctx = context.WithValue(ctx, nexusOperationOutboundInterceptorKey, h.outboundInterceptor)
 	// The Nexus registry decodes the input of named operations before middleware runs. A *nexus.LazyValue here means
-	// it selected the service's dynamic handler.
+	// a dynamic handler was selected.
 	if lazy, ok := input.(*nexus.LazyValue); ok && h.temporalDynamicSelected(ctx) {
 		// Inbound interceptors get converter.RawValue for the Temporal dynamic operation.
 		var raw converter.RawValue
@@ -424,6 +501,10 @@ func (h *nexusMiddlewareToInterceptorAdapter) Start(ctx context.Context, input a
 // temporalDynamicSelected reports whether the request's operation resolves to the Temporal dynamic handler.
 // The Nexus task handler sets the handler context on every request.
 func (h *nexusMiddlewareToInterceptorAdapter) temporalDynamicSelected(ctx context.Context) bool {
+	if fallback, ok := h.root.handler.(dynamicNexusOperationAdapter); ok {
+		_, temporal := fallback.OperationHandler.(*TemporalDynamicNexusOperation)
+		return temporal
+	}
 	if !nexus.IsHandlerContext(ctx) {
 		return false
 	}

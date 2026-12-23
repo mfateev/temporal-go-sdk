@@ -1902,6 +1902,21 @@ func (s *internalWorkerTestSuite) newWorkerWithNamespaceCapabilities(
 	return NewAggregatedWorker(client, "testGroupName", options)
 }
 
+func (s *internalWorkerTestSuite) TestRegisterDynamicNexusService() {
+	worker := s.newWorkerWithNamespaceCapabilities(nil, WorkerOptions{})
+	var handler *nexus.UnimplementedOperation[*nexus.LazyValue, any]
+	s.PanicsWithValue("dynamic Nexus service handler must not be nil", func() { worker.RegisterDynamicNexusService(nil) })
+	s.PanicsWithValue("dynamic Nexus service handler must not be nil", func() { worker.RegisterDynamicNexusService(handler) })
+	handler = &nexus.UnimplementedOperation[*nexus.LazyValue, any]{}
+	worker.RegisterDynamicNexusService(handler)
+	s.PanicsWithValue("dynamic Nexus service handler already registered", func() { worker.RegisterDynamicNexusService(handler) })
+
+	require.NoError(s.T(), worker.Start())
+	defer worker.Stop()
+	s.NotNil(worker.nexusWorker)
+	s.PanicsWithError("cannot register Nexus services after worker start", func() { worker.RegisterDynamicNexusService(handler) })
+}
+
 func (s *internalWorkerTestSuite) TestPollerAutoscalingAutoEnrollWithDefaults() {
 	worker := s.newWorkerWithNamespaceCapabilities(
 		&namespacepb.NamespaceInfo_Capabilities{PollerAutoscalingAutoEnroll: true},
