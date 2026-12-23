@@ -305,7 +305,7 @@ func (h *nexusTaskHandler) handleStartOperation(
 		return nil, nil, errNexusTaskTimeout
 	}
 	if err == nil && util.IsInterfaceNil(opres) {
-		err = fmt.Errorf("Nexus handler for %q/%q returned a nil start result without an error", req.GetService(), req.GetOperation())
+		err = fmt.Errorf("handler for Nexus operation %q/%q returned a nil start result without an error", req.GetService(), req.GetOperation())
 	}
 	if err != nil {
 		if !panic {
