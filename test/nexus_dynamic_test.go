@@ -42,6 +42,8 @@ func TestNexusDynamicTemporalCatchAll(t *testing.T) {
 			service := nexus.NewService("tools")
 			require.NoError(t, service.RegisterDynamic(handler))
 			w.RegisterNexusService(service)
+			// Both start and cancellation must stay on the named service.
+			w.RegisterDynamicNexusService(&nexus.UnimplementedOperation[*nexus.LazyValue, any]{})
 		})
 	})
 	t.Run("dynamic service", func(t *testing.T) {

@@ -29,6 +29,7 @@ import (
 	"go.temporal.io/sdk/converter"
 	commonconverter "go.temporal.io/sdk/internal/common/converter"
 	"go.temporal.io/sdk/internal/common/metrics"
+	"go.temporal.io/sdk/internal/common/util"
 	"go.temporal.io/sdk/log"
 )
 
@@ -302,6 +303,9 @@ func (h *nexusTaskHandler) handleStartOperation(
 			nctx.log.Error("Context error while processing Nexus task", tagError, ctx.Err())
 		}
 		return nil, nil, errNexusTaskTimeout
+	}
+	if err == nil && util.IsInterfaceNil(opres) {
+		err = fmt.Errorf("Nexus handler for %q/%q returned a nil start result without an error", req.GetService(), req.GetOperation())
 	}
 	if err != nil {
 		if !panic {

@@ -754,10 +754,9 @@ func (e *TestWorkflowEnvironment) OnNexusOperation(
 			}
 		}
 	case string:
-		if s != nil {
+		opRef = e.impl.nexusOperationRefs[serviceName][otp]
+		if opRef == nil && s != nil {
 			opRef, _ = s.Operation(otp).(testNexusOperationReference)
-		} else {
-			opRef = e.impl.nexusOperationRefs[serviceName][otp]
 		}
 		if opRef == nil {
 			panic(fmt.Sprintf("operation %q not registered in service %q", otp, serviceName))

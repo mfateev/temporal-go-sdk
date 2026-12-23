@@ -134,6 +134,38 @@ func TestNexusDynamicServiceDispatch(t *testing.T) {
 	}
 }
 
+type nilResultOperation struct {
+	nexus.UnimplementedOperation[*nexus.LazyValue, any]
+	result nexus.HandlerStartOperationResult[any]
+}
+
+func (op *nilResultOperation) Start(context.Context, *nexus.LazyValue, nexus.StartOperationOptions) (nexus.HandlerStartOperationResult[any], error) {
+	return op.result, nil
+}
+
+func TestNexusDynamicServiceNilResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result nexus.HandlerStartOperationResult[any]
+	}{
+		{"nil interface", nil},
+		{"nil sync result", (*nexus.HandlerStartOperationResultSync[any])(nil)},
+		{"nil async result", (*nexus.HandlerStartOperationResultAsync)(nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			suite := testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterDynamicNexusService(&nilResultOperation{result: tc.result})
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return workflow.NewNexusClient("endpoint", "tools").ExecuteOperation(ctx, "echo", "input", workflow.NexusOperationOptions{}).Get(ctx, nil)
+			})
+			var handlerErr *nexus.HandlerError
+			require.ErrorAs(t, env.GetWorkflowError(), &handlerErr)
+			require.Equal(t, nexus.HandlerErrorTypeInternal, handlerErr.Type)
+		})
+	}
+}
+
 func TestNexusDynamicServiceMock(t *testing.T) {
 	for _, order := range []string{"mock first", "handler first"} {
 		t.Run(order, func(t *testing.T) {
@@ -232,9 +264,12 @@ func TestNexusDynamicWorkflowTestEnvironmentMixedMocks(t *testing.T) {
 	}))
 	suite := testsuite.WorkflowTestSuite{}
 	env := suite.NewTestWorkflowEnvironment()
-	env.RegisterNexusService(service)
-	env.OnNexusOperation(service, nexus.NewOperationReference[string, string]("mocked"), "input", mock.Anything).
+	env.OnNexusOperation(service.Name, nexus.NewOperationReference[string, string]("mocked"), "input", mock.Anything).
 		Return(&nexus.HandlerStartOperationResultSync[string]{Value: "mocked:input"}, nil).Once()
+	env.RegisterNexusService(service)
+	// The earlier mock still supplies the input and result types after service registration.
+	env.OnNexusOperation(service.Name, "mocked", "input", mock.Anything).
+		Return(&nexus.HandlerStartOperationResultSync[string]{Value: "mocked:again"}, nil).Once()
 	var started []string
 	env.SetOnNexusOperationStartedListener(func(service, operation string, input converter.EncodedValue) {
 		require.Equal(t, "tools", service)
@@ -245,7 +280,7 @@ func TestNexusDynamicWorkflowTestEnvironmentMixedMocks(t *testing.T) {
 	})
 	env.ExecuteWorkflow(func(ctx workflow.Context) ([]string, error) {
 		var results []string
-		for _, operation := range []string{"mocked", "named", "unmatched"} {
+		for _, operation := range []string{"mocked", "named", "unmatched", "mocked"} {
 			var result string
 			if err := workflow.NewNexusClient("endpoint", "tools").ExecuteOperation(ctx, operation, "input", workflow.NexusOperationOptions{}).Get(ctx, &result); err != nil {
 				return nil, err
@@ -257,8 +292,8 @@ func TestNexusDynamicWorkflowTestEnvironmentMixedMocks(t *testing.T) {
 	require.NoError(t, env.GetWorkflowError())
 	var results []string
 	require.NoError(t, env.GetWorkflowResult(&results))
-	require.Equal(t, []string{"mocked:input", "named:input", "unmatched:input"}, results)
-	require.Equal(t, []string{"mocked", "named", "unmatched"}, started)
+	require.Equal(t, []string{"mocked:input", "named:input", "unmatched:input", "mocked:again"}, results)
+	require.Equal(t, []string{"mocked", "named", "unmatched", "mocked"}, started)
 	env.AssertExpectations(t)
 }
 
